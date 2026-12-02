@@ -71,6 +71,56 @@ class ImporterResourceTest
 			.body("message", is("projectName is missing"));
 	}
 
+	@Test
+	void shouldRejectRequirementWithoutId()
+	{
+		// given
+		String csv = "ID,Title,Description\n,Bremsweg,Kurz\n";
+
+		// when & then
+		given()
+			.multiPart("projectName", "train")
+			.multiPart("csv", "requirements.csv", csv.getBytes(StandardCharsets.UTF_8), "text/csv")
+			.when()
+			.post("/import/requirements")
+			.then()
+			.statusCode(400)
+			.body("message", is("Requirement in CSV line 1 has no ID"));
+	}
+
+	@Test
+	void shouldRejectDuplicateRequirementIds()
+	{
+		// given
+		String csv = "ID,Title,Description\nREQ-001,A,a\nREQ-001,B,b\n";
+
+		// when & then
+		given()
+			.multiPart("projectName", "train")
+			.multiPart("csv", "requirements.csv", csv.getBytes(StandardCharsets.UTF_8), "text/csv")
+			.when()
+			.post("/import/requirements")
+			.then()
+			.statusCode(400)
+			.body("message", is("Requirement ID REQ-001 appears more than once"));
+	}
+
+	@Test
+	void shouldRejectRequirementsWithoutProjectName()
+	{
+		// given
+		String csv = "ID,Title,Description\n";
+
+		// when & then
+		given()
+			.multiPart("csv", "requirements.csv", csv.getBytes(StandardCharsets.UTF_8), "text/csv")
+			.when()
+			.post("/import/requirements")
+			.then()
+			.statusCode(400)
+			.body("message", is("projectName is missing"));
+	}
+
 	private static byte[] zip(Map<String, String> files) throws IOException
 	{
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
