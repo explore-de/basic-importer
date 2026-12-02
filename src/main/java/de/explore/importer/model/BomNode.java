@@ -38,12 +38,9 @@ public class BomNode
 		children.add(child);
 	}
 
-	public void print(String prefix)
+	/** Number of items in this subtree, including this node. */
+	public int size()
 	{
-		System.out.println(prefix + item);
-		for (BomNode child : children)
-		{
-			child.print(prefix + " ");
-		}
+		return 1 + children.stream().mapToInt(BomNode::size).sum();
 	}
 }
