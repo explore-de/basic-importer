@@ -7,8 +7,8 @@
 ## Introduction and Overview
 
 This documentation outlines how to implement a **basic importer service** using
-**Java** and **Quarkus** following the <GlossaryCard term="Ambassador" />
-Pattern. It demonstrates how to integrate the provided `importer-client` library
+**Java** and **Quarkus** following the
+[Ambassador pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/ambassador). It demonstrates how to integrate the provided `importer-client` library
 to seamlessly import data into the explore platform.
 
 We recommend **forking** this repository and customizing it to fit your specific
@@ -31,7 +31,7 @@ basic importer service, which is built with Quarkus and leverages the
 importer-client library for data importation. 
 
 The architecture of the importer service is designed to seamlessly integrate
-data from a source system into the Explore platform. The following diagram
+data from a source system into the explore platform. The following diagram
 illustrates the high-level flow and key components of the system:
 
 ![import-service-architecture.svg](import-service-architecture.svg)
@@ -49,7 +49,7 @@ The service processes the incoming data by:
 
 - Extracting and parsing the CSV file.
 - Transforming the CSV data into a hierarchical tree structure, adhering to
-  the [explore Data Model](../../concept/Concept/03_data-model.mdx)
+  the explore Product Data Model.
 - Preparing the 3D CAD files for storage.
 
 ### Data Distribution via Kafka
@@ -61,13 +61,13 @@ services of explore to consume the data more efficiently.
 You don't need to manage the Kafka connection manually in your code.  
 The **explore SDK** handles all necessary Kafka integration, so you can focus
 entirely on building and structuring the data. See
-[ImportRessource.java](https://github.com/explore-de/basic-importer/blob/1f5716a9c75bad447ed2ba88d32e5c9f8b5777db/src/main/java/de/explore/importer/rest/ImporterResource.java#L77-L85)
+[ImporterResource.java](src/main/java/de/explore/importer/rest/ImporterResource.java)
 for an example. The `de.explore.importer.service.ImportService` does the heavy
 lifting.
 
 ```Java
 // import de.explore.importer.service.ImportService
-importService.sendAvroTreeToPlm(avroTreeWrapper, projectSyncObjectBuilder);
+importService.sendAvroTreeToPlm(tree, project);
 ```
 
 ### Storing 3D CAD Files in Object Storage
@@ -75,12 +75,12 @@ importService.sendAvroTreeToPlm(avroTreeWrapper, projectSyncObjectBuilder);
 The accompanying 3D CAD files are uploaded to an S3 compatible object storage
 service. This allows downstream services to access the files directly without
 having to download them from the importer service. The SDK takes care, that the
-Document objects are created properly (see
-[explore Data Model](../../concept/Concept/03_data-model.mdx)).
+Document objects are created properly according to the explore Product Data
+Model.
 
 ```Java
 // import de.explore.importer.service.ImportService
-importService.uploadToFileService(filename, bytes, id);
+importService.uploadToFileService(content, fileName, projectName);
 ```
 
 ## Setup and Prerequisites
@@ -129,7 +129,10 @@ and build the project with Maven:
 mvn clean install
 ```
 
-This command compiles the code, runs any tests, and packages the application.
+This command compiles the code, runs the tests, and packages the application.
+The tests need neither Docker nor a running explore instance. They cover
+parsing and input validation; the actual import into explore is tried out
+against a running instance (see [Running an Import](#running-an-import)).
 Once the build is successful, you can start the service using Quarkus in
 development mode:
 
@@ -185,18 +188,15 @@ This file is useful for testing and validating the import process.
 
 #### Data Transformation
 
-The raw CSV data must be transformed into a format that aligns with explor's
-data model
-(see [Data Model](../../concept/Concept/03_data-model.mdx). The client SDK
+The raw CSV data must be transformed into a format that aligns with the explore
+Product Data Model. The client SDK
 offers ready-to-use Java classes for this purpose. They all end with
 `SyncObjectBuilder` and offer a fluent API.
 
 ### Using the Java SDK
 
-For the import of data into the Explore platform,
-the [importer-client](35_importer-client.md) library is used. This library
-simplifies
-the process by providing APIs to transform, validate, and transmit the
+For the import of data into the explore platform, the `importer-client`
+library is used. This library simplifies the process by providing APIs to transform, validate, and transmit the
 hierarchical data tree to the PLM system.
 
 > [!NOTE]
@@ -213,48 +213,99 @@ To include the library in your project, add the following dependency to your `po
 </dependency>
 ```
 
-The basic-importer-service processes incoming data through the following steps:
+The basic-importer-service processes incoming data through the following steps
+(see [ImporterResource.java](src/main/java/de/explore/importer/rest/ImporterResource.java)):
 
-##### 1. Project Verification and Creation
-
-Upon receiving the request, the service checks if a project with the provided
-name (sent along with the ZIP file) already exists. If it does, that project is
-used for the current import. Otherwise, a new project is created to serve as a
-container for all data related to the import session.
-
-##### 2. Zip Extraction and CSV Parsing
+##### 1. ZIP Extraction and CSV Parsing
 
 The service exposes a REST endpoint that accepts a ZIP file. This ZIP file
 contains:
 
-- A `train-bom.csv` file, which holds the bill of materials (BOM) for the train.
-- Exemplary CAD files arranged in a flat structure.
+- One CSV file (e.g. `train-bom.csv`), which holds the bill of materials (BOM)
+  for the train.
+- Exemplary CAD files (`*.cad`) arranged in a flat structure.
 
-Once the ZIP file is received, the service extracts its contents and parses the
-`train-bom.csv` file to read the component data and build an initial data
-structure.
+The service extracts the ZIP file and parses the CSV file first. If the ZIP
+file contains no CSV file or the CSV file is invalid, the request is rejected
+before anything is sent to explore.
 
-##### 4. Building the Hierarchical Tree and Importing Data
+##### 2. Project Verification and Creation
+
+The service checks if a project (the digital twin) with the provided name
+already exists. If it does, that project is used for the current import.
+Otherwise, a new project is created. Description, category and OEM of a new
+project come from the configuration (see [Configuration](#configuration)).
+
+##### 3. Building the Hierarchical Tree and Importing Data
 
 Using the Java SDK, the service transforms the parsed CSV data into a
-hierarchical tree that represents the train's assembly. This structured tree is
-then sent to the explore system, ensuring that the imported data conforms to the
-required data model. After constructing the hierarchical tree and completing the
-import process, the final data is serialized into
-the <GlossaryCard term="Apache Avro" /> format.
+hierarchical tree that represents the train's assembly. The tree contains one
+variant rule (configuration) named after the digital twin, and below it one
+node and one part per CSV row. The tree is serialized into the
+[Apache Avro](https://avro.apache.org/) format and sent to explore.
 
 Apache Avro is a data serialization system that offers a compact, fast, and
 binary data format ideal for storing and exchanging large volumes of structured
-data (see
-[Apache Avro](https://avro.apache.org/)).
+data.
 
 > [!IMPORTANT]
 > The serialization and the sending of the Avro data to Kafka is handled by the
-explore SDK. Yet it is important to understand the underlying concepts and how
-they are used in the service.
+> explore SDK. Yet it is important to understand the underlying concepts and how
+> they are used in the service.
 
 ##### 4. Uploading CAD Files
 
 After processing the BOM data, the service uploads the accompanying 3D CAD files
 to the file service. This step ensures that all digital assets are properly
 stored and linked to the corresponding components in the PLM system.
+
+## Running an Import
+
+Send the ZIP file together with the name of the digital twin:
+
+```shell
+curl -F projectName=train -F zip=@src/test/resources/archive.zip \
+  http://localhost:15558/basic-importer/import/start
+```
+
+The service answers with a summary of the import:
+
+```json
+{
+  "projectName": "train",
+  "projectId": 4711,
+  "bomItemCount": 489,
+  "uploadedFiles": ["CAD_LO-001.cad", "..."]
+}
+```
+
+If something goes wrong, the answer contains the reason:
+
+```json
+{
+  "status": 400,
+  "message": "The ZIP file contains no CSV file"
+}
+```
+
+## Configuration
+
+All values can be set as environment variables, e.g. `de.explore.plm.url` as
+`DE_EXPLORE_PLM_URL`.
+
+| Property                         | Description                                                                   | Default                                      |
+|----------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
+| `de.explore.project.description` | Description of a newly created project                                        | `Imported by the basic importer`             |
+| `de.explore.project.category`    | Category of a newly created project                                           | `Training`                                   |
+| `de.explore.project.oem`         | OEM of a newly created project                                                | `Alphafrog`                                  |
+| `de.explore.plm.url`             | URL of the PLM REST API                                                       |                                              |
+| `de.explore.plm.token`           | API token for PLM                                                             |                                              |
+| `de.explore.fileservice.url`     | URL of the file service                                                       |                                              |
+| `de.explore.fileservice.token`   | API token for the file service                                                |                                              |
+| `de.explore.fileservice.bucket`  | Bucket the CAD files are uploaded to                                          | `import`                                     |
+| `de.explore.kafka.broker`        | Kafka bootstrap servers                                                       |                                              |
+| `de.explore.kafka.topic`         | Kafka topic the Avro tree is sent to                                          | `de.exentra.explore.importer.zip-import-out` |
+| `de.explore.avro.url`            | URL of the Apicurio schema registry                                           |                                              |
+| `de.explore.avro.bucket`         | Bucket the Avro tree is stored in                                             | `avro-bucket`                                |
+| `quarkus.oidc.auth-server-url`   | OIDC server that issues the tokens for calling the importer (production only) |                                              |
+| `quarkus.oidc.client-id`         | OIDC client id (production only)                                              |                                              |

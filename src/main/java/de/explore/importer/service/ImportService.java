@@ -4,17 +4,14 @@ import java.io.IOException;
 import java.util.List;
 
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.ws.rs.BadRequestException;
-import jakarta.ws.rs.InternalServerErrorException;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response.Status;
 
-import org.eclipse.microprofile.config.Config;
-import org.eclipse.microprofile.config.ConfigProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.exentra.explore.plm.avro.MetaAttributesWriter;
 import de.exentra.explore.plm.avro.NodeSyncObjectBuilder;
-import de.exentra.explore.plm.avro.OemType;
 import de.exentra.explore.plm.avro.PartSyncObjectBuilder;
 import de.exentra.explore.plm.avro.PartVersionSyncObjectBuilder;
 import de.exentra.explore.plm.avro.PartViewSyncObjectBuilder;
@@ -28,6 +25,7 @@ import de.explore.importer.client.ImporterClientBuilder;
 import de.explore.importer.client.dto.Project;
 import de.explore.importer.client.exception.ImporterClientException;
 import de.explore.importer.client.kafka.AvroProducerConfig;
+import de.explore.importer.config.ImporterConfig;
 import de.explore.importer.model.BomItem;
 import de.explore.importer.model.BomNode;
 
@@ -40,138 +38,127 @@ public class ImportService
 	private static final Logger LOG = LoggerFactory.getLogger(ImportService.class);
 
 	private final ImporterClient importerClient;
-	private final String avroBucket;
 	private final AvroProducerConfig avroProducerConfig;
+	private final ImporterConfig config;
 
-	public ImportService()
+	public ImportService(ImporterConfig config)
 	{
-		Config config = ConfigProvider.getConfig();
-		String fileServiceUrl = config.getConfigValue("de.explore.fileservice.url").getValue();
-		String fileServiceToken = config.getConfigValue("de.explore.fileservice.token").getValue();
-		String plmUrl = config.getConfigValue("de.explore.plm.url").getValue();
-		String plmToken = config.getConfigValue("de.explore.plm.token").getValue();
-		String kafkaBroker = config.getConfigValue("de.explore.kafka.broker").getValue();
-		String kafkaTopic = config.getConfigValue("de.explore.kafka.topic").getValue();
-		String avroUrl = config.getConfigValue("de.explore.avro.url").getValue();
-		avroBucket = config.getConfigValue("s3.avro.bucket").getValue();
+		this.config = config;
 
 		ImporterClientBuilder builder = new ImporterClientBuilder();
 		builder
 			.getFileSrvConfig()
-			.host(fileServiceUrl)
-			.token(fileServiceToken);
+			.host(config.fileservice().url())
+			.token(config.fileservice().token());
 		builder
 			.getPlmSrvConfig()
-			.host(plmUrl)
-			.token(plmToken);
+			.host(config.plm().url())
+			.token(config.plm().token());
 		importerClient = builder.build();
-		avroProducerConfig = new AvroProducerConfig(kafkaBroker, kafkaTopic, avroUrl);
+		avroProducerConfig = new AvroProducerConfig(config.kafka().broker(), config.kafka().topic(), config.avro().url());
 	}
 
-	public Response<ResponseBody> uploadToFileService(byte[] fileAsByteArray, String fileName, String projectName)
-	{
-		try
-		{
-			String[] structure = { projectName, fileName };
-			return importerClient.uploadFileToFileService(fileAsByteArray, fileName, structure, avroBucket);
-		}
-		catch (ImporterClientException e)
-		{
-			LOG.error(e.getMessage());
-			throw new BadRequestException(e.getMessage());
-		}
-	}
-
+	/**
+	 * Finds the PLM project (the digital twin) with this name or creates it.
+	 */
 	public ProjectSyncObjectBuilder getOrCreateProject(String projectName)
 	{
-		Project project = new Project(projectName, "testDescription", "testCategory", OemType.Alphafrog);
-		LOG.info("Creating project {}", project);
+		ImporterConfig.Project settings = config.project();
+		Project project = new Project(projectName, settings.description(), settings.category(), settings.oem());
 		try
 		{
 			return importerClient.findOrCreateProject(project);
 		}
 		catch (IOException e)
 		{
-			LOG.error(e.getMessage());
-			throw new BadRequestException(e.getMessage());
+			LOG.error("Could not find or create project {} in PLM", projectName, e);
+			throw new WebApplicationException("PLM is not reachable: " + e.getMessage(), e, Status.BAD_GATEWAY);
 		}
 	}
 
-	public AvroTreeWrapper createAvroTreeWrapper(List<BomNode> nodes, ProjectSyncObjectBuilder projectSyncObjectBuilder)
+	/**
+	 * Builds the Avro tree PLM expects: one variant rule (configuration) named
+	 * after the twin, and below it the BOM with one part per row.
+	 */
+	public AvroTreeWrapper createAvroTreeWrapper(List<BomNode> nodes, ProjectSyncObjectBuilder project)
 	{
-		LOG.info("Creating AvroTreeWrapper for list of nodes with size {}", nodes.size());
-		TreeWrapperBuilder treeWrapperBuilder = importerClient.createTreeWrapperBuilder(projectSyncObjectBuilder.getProjectUniqueId(), OemType.Alphafrog);
+		TreeWrapperBuilder treeWrapperBuilder = importerClient.createTreeWrapperBuilder(project.getProjectUniqueId(), config.project().oem());
 
-		// create unconfigured variant rule
-		VariantRuleSyncObjectBuilder unconfigured = treeWrapperBuilder.findOrCreateVariantRule("Unconfigured");
+		// the variant rule becomes the twin's configuration in Relate, so it
+		// carries the twin's name; references are needed in both directions
+		VariantRuleSyncObjectBuilder variantRule = treeWrapperBuilder.findOrCreateVariantRule(project.getName());
+		treeWrapperBuilder.addReference(variantRule.buildProjectReference(project.getProjectUniqueId()));
+		treeWrapperBuilder.addReference(project.buildVariantRuleReferenceWithUniqueId(variantRule));
 
-		// add variant rue reference to treebuilder, add references in both
-		// directions
-		treeWrapperBuilder.addReference(unconfigured.buildProjectReference(projectSyncObjectBuilder.getProjectUniqueId()));
-		treeWrapperBuilder.addReference(projectSyncObjectBuilder.buildVariantRuleReferenceWithUniqueId(unconfigured));
-
-		// Process all BOM root nodes
 		for (BomNode bomRoot : nodes)
 		{
-			processBomNode(bomRoot, null, treeWrapperBuilder, projectSyncObjectBuilder);
+			processBomNode(bomRoot, null, treeWrapperBuilder);
 		}
 
 		return treeWrapperBuilder.build();
 	}
 
-	public void sendAvroTreeToPlm(AvroTreeWrapper avroTreeWrapper, ProjectSyncObjectBuilder projectSyncObjectBuilder)
+	public void sendAvroTreeToPlm(AvroTreeWrapper avroTreeWrapper, ProjectSyncObjectBuilder project)
 	{
 		try
 		{
-			importerClient.uploadAvroToPLM(avroTreeWrapper, avroProducerConfig, projectSyncObjectBuilder.getProjectUniqueId(), projectSyncObjectBuilder.getName(), "avro-bucket");
-
+			importerClient.uploadAvroToPLM(avroTreeWrapper, avroProducerConfig, project.getProjectUniqueId(), project.getName(), config.avro().bucket());
 		}
 		catch (ImporterClientException e)
 		{
-			LOG.error(e.getMessage());
-			throw new InternalServerErrorException(e.getMessage());
+			LOG.error("Could not send the BOM of project {} to PLM", project.getName(), e);
+			throw new WebApplicationException("Sending the BOM to PLM failed: " + e.getMessage(), e, Status.BAD_GATEWAY);
 		}
 	}
 
-	private void processBomNode(BomNode bomNode,
-		NodeSyncObjectBuilder parentNode,
-		TreeWrapperBuilder treeWrapperBuilder,
-		ProjectSyncObjectBuilder projectSyncObjectBuilder)
+	/**
+	 * Uploads a CAD file to the file service, stored under
+	 * {@code <projectName>/<fileName>}.
+	 */
+	public void uploadToFileService(byte[] content, String fileName, String projectName)
+	{
+		String[] structure = { projectName, fileName };
+		try
+		{
+			Response<ResponseBody> response = importerClient.uploadFileToFileService(content, fileName, structure, config.fileservice().bucket());
+			if (!response.isSuccessful())
+			{
+				throw new WebApplicationException("File service rejected " + fileName + " with HTTP " + response.code(), Status.BAD_GATEWAY);
+			}
+		}
+		catch (ImporterClientException e)
+		{
+			LOG.error("Could not upload {} to the file service", fileName, e);
+			throw new WebApplicationException("Uploading " + fileName + " failed: " + e.getMessage(), e, Status.BAD_GATEWAY);
+		}
+	}
+
+	private void processBomNode(BomNode bomNode, NodeSyncObjectBuilder parentNode, TreeWrapperBuilder treeWrapperBuilder)
 	{
 		BomItem item = bomNode.getItem();
-		NodeSyncObjectBuilder currentNode;
 
-		// Create the node – if there is no parent node, use the
-		// treeWrapperBuilder
-		if (parentNode == null)
-		{
-			currentNode = treeWrapperBuilder.findOrCreateChildNode(item.getPartId(), item.getPartId(), item.getComponent());
-		}
-		else
-		{
-			currentNode = parentNode.findOrCreateChildNode(item.getPartId(), item.getPartId(), item.getComponent());
-		}
+		// a node is a position in the BOM tree; root nodes hang directly
+		// under the tree
+		NodeSyncObjectBuilder currentNode = parentNode == null
+			? treeWrapperBuilder.findOrCreateChildNode(item.getPartId(), item.getPartId(), item.getComponent())
+			: parentNode.findOrCreateChildNode(item.getPartId(), item.getPartId(), item.getComponent());
 
-		// Create the part and assign the description
+		// the part carries the data of the row; custom attributes use the
+		// ADSMETA_ prefix
 		PartSyncObjectBuilder partBuilder = treeWrapperBuilder.findOrCreatePart(item.getPartId())
 			.description(item.getDescription());
-
-		// Write custom attributes
 		MetaAttributesWriter.writeAttributeValue(partBuilder, "ADSMETA_Supplier", item.getSupplier());
 		MetaAttributesWriter.writeAttributeValue(partBuilder, "ADSMETA_Material", item.getMaterial());
 
-		// Create part version and part view
+		// node and part are connected via the part view of a part version
 		PartVersionSyncObjectBuilder partVersion = partBuilder.findOrCreatePartVersion("v1");
 		PartViewSyncObjectBuilder partView = partVersion.findOrCreatePartView();
-
-		// Add references between the node and the part view
 		treeWrapperBuilder.addReference(partView.buildNodeReference(currentNode));
 		treeWrapperBuilder.addReference(currentNode.buildPartViewReference(partView));
 
-		// Recursively process all children of this node
 		for (BomNode child : bomNode.getChildren())
 		{
-			processBomNode(child, currentNode, treeWrapperBuilder, projectSyncObjectBuilder);
+			processBomNode(child, currentNode, treeWrapperBuilder);
 		}
 	}
 }
