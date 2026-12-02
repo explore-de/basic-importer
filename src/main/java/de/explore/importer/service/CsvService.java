@@ -2,6 +2,7 @@ package de.explore.importer.service;
 
 import de.explore.importer.model.BomItem;
 import de.explore.importer.model.BomNode;
+import de.explore.importer.model.RequirementRow;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.ws.rs.BadRequestException;
 import org.apache.commons.csv.CSVFormat;
@@ -10,11 +11,14 @@ import org.apache.commons.csv.CSVRecord;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @ApplicationScoped
 public class CsvService
@@ -66,6 +70,41 @@ public class CsvService
 		catch (IOException | IllegalArgumentException e)
 		{
 			throw new BadRequestException("The CSV file could not be read: " + e.getMessage(), e);
+		}
+	}
+
+	/**
+	 * Reads a requirements CSV with the columns {@code ID,Title,Description}.
+	 */
+	public List<RequirementRow> parseRequirements(byte[] csvData)
+	{
+		try (Reader reader = new InputStreamReader(new ByteArrayInputStream(csvData), StandardCharsets.UTF_8))
+		{
+			CSVFormat format = CSVFormat.DEFAULT.builder()
+				.setHeader("ID", "Title", "Description")
+				.setSkipHeaderRecord(true)
+				.get();
+
+			List<RequirementRow> rows = new ArrayList<>();
+			Set<String> ids = new HashSet<>();
+			for (CSVRecord csvRecord : format.parse(reader))
+			{
+				String id = csvRecord.get("ID").trim();
+				if (id.isEmpty())
+				{
+					throw new BadRequestException("Requirement in CSV line " + csvRecord.getRecordNumber() + " has no ID");
+				}
+				if (!ids.add(id))
+				{
+					throw new BadRequestException("Requirement ID " + id + " appears more than once");
+				}
+				rows.add(new RequirementRow(id, csvRecord.get("Title"), csvRecord.get("Description")));
+			}
+			return rows;
+		}
+		catch (IOException | IllegalArgumentException e)
+		{
+			throw new BadRequestException("The requirements CSV file could not be read: " + e.getMessage(), e);
 		}
 	}
 

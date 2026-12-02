@@ -21,6 +21,7 @@
         <hamcrest.version>3.0</hamcrest.version>
         <apache.csv.version>1.14.1</apache.csv.version>
         <importer-client.version>1.2.8</importer-client.version>
+        <microrelate-client.version>1.2.11</microrelate-client.version>
     </properties>
 
     <dependencyManagement>
@@ -81,6 +82,24 @@
             <groupId>de.explore</groupId>
             <artifactId>importer-client</artifactId>
             <version>${importer-client.version}</version>
+        </dependency>
+        <!-- Relate -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-rest-client-jackson</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>de.explore.microrelate</groupId>
+            <artifactId>client</artifactId>
+            <version>${microrelate-client.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-oidc-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-graphql-client</artifactId>
         </dependency>
         <!-- Test -->
         <dependency>

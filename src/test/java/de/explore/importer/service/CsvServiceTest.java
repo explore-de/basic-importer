@@ -18,6 +18,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 
 import de.explore.importer.model.BomNode;
+import de.explore.importer.model.RequirementRow;
 
 @QuarkusTest
 class CsvServiceTest
@@ -44,5 +45,23 @@ class CsvServiceTest
 		{
 			fail(e);
 		}
+	}
+
+	@Test
+	void shouldParseRequirements() throws IOException
+	{
+		// given
+		byte[] csvBytes;
+		try (InputStream inputStream = getClass().getClassLoader().getResourceAsStream("train-requirements.csv"))
+		{
+			csvBytes = inputStream.readAllBytes();
+		}
+
+		// when
+		List<RequirementRow> rows = csvService.parseRequirements(csvBytes);
+
+		// then
+		assertThat(rows.size(), is(8));
+		assertThat(rows.getFirst(), is(new RequirementRow("REQ-001", "Höchstgeschwindigkeit", "Der Zug muss eine Höchstgeschwindigkeit von 160 km/h erreichen.")));
 	}
 }

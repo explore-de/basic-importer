@@ -9,7 +9,8 @@
 This documentation outlines how to implement a **basic importer service** using
 **Java** and **Quarkus** following the
 [Ambassador pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/ambassador). It demonstrates how to integrate the provided `importer-client` library
-to seamlessly import data into the explore platform.
+to seamlessly import data into the explore platform, and how to add related
+data such as requirements to Relate with the `microrelate` client.
 
 We recommend **forking** this repository and customizing it to fit your specific
 requirements.
@@ -288,24 +289,89 @@ If something goes wrong, the answer contains the reason:
 }
 ```
 
+## Importing Requirements into Relate
+
+The BOM import puts the train into PLM. PLM then exports the digital twin, its
+configuration and its parts to **Relate**, the explore graph that connects data
+from different sources. The second endpoint adds requirements to that graph and
+hangs them under the twin's configuration, the same way the Digital Thread
+Composer does:
+
+```
+DigitalTwin "train"
+  └─hasConfiguration→ Configuration "train"
+                        ←belongsTo─ RequirementStructure "train Requirements"
+                                      ├─hasChild→ Requirement REQ-001
+                                      ├─hasChild→ Requirement REQ-002
+                                      └─ ...
+```
+
+Requirements are written with the Java client of Relate (`microrelate`), not
+with the `importer-client`:
+
+```xml
+<dependency>
+    <groupId>de.explore.microrelate</groupId>
+    <artifactId>client</artifactId>
+    <version>${microrelate-client.version}</version>
+</dependency>
+```
+
+See [RequirementImportService.java](src/main/java/de/explore/importer/service/RequirementImportService.java)
+for the code. It
+
+1. finds the digital twin by name and its configuration of the same name,
+2. finds the requirement structure of that configuration or creates it,
+3. creates each requirement and connects it to the structure with a
+   `hasChild` edge.
+
+Each requirement keeps the ID from the CSV file in the attribute `identifier`.
+Importing the same file again therefore updates changed requirements instead of
+creating duplicates.
+
+Run the BOM import first, then send the requirements CSV
+(`ID,Title,Description`, example in `src/test/resources/train-requirements.csv`):
+
+```shell
+curl -F projectName=train -F csv=@src/test/resources/train-requirements.csv \
+  http://localhost:15558/basic-importer/import/requirements
+```
+
+```json
+{
+  "projectName": "train",
+  "requirementStructureId": 815,
+  "created": 8,
+  "updated": 0
+}
+```
+
+PLM exports the twin to Relate asynchronously. If the twin is not there yet,
+the service answers with `409 Conflict`; wait a moment and try again.
+
 ## Configuration
 
 All values can be set as environment variables, e.g. `de.explore.plm.url` as
 `DE_EXPLORE_PLM_URL`.
 
-| Property                         | Description                                                                   | Default                                      |
-|----------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
-| `de.explore.project.description` | Description of a newly created project                                        | `Imported by the basic importer`             |
-| `de.explore.project.category`    | Category of a newly created project                                           | `Training`                                   |
-| `de.explore.project.oem`         | OEM of a newly created project                                                | `Alphafrog`                                  |
-| `de.explore.plm.url`             | URL of the PLM REST API                                                       |                                              |
-| `de.explore.plm.token`           | API token for PLM                                                             |                                              |
-| `de.explore.fileservice.url`     | URL of the file service                                                       |                                              |
-| `de.explore.fileservice.token`   | API token for the file service                                                |                                              |
-| `de.explore.fileservice.bucket`  | Bucket the CAD files are uploaded to                                          | `import`                                     |
-| `de.explore.kafka.broker`        | Kafka bootstrap servers                                                       |                                              |
-| `de.explore.kafka.topic`         | Kafka topic the Avro tree is sent to                                          | `de.exentra.explore.importer.zip-import-out` |
-| `de.explore.avro.url`            | URL of the Apicurio schema registry                                           |                                              |
-| `de.explore.avro.bucket`         | Bucket the Avro tree is stored in                                             | `avro-bucket`                                |
-| `quarkus.oidc.auth-server-url`   | OIDC server that issues the tokens for calling the importer (production only) |                                              |
-| `quarkus.oidc.client-id`         | OIDC client id (production only)                                              |                                              |
+| Property                                         | Description                                                                   | Default                                      |
+|--------------------------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
+| `de.explore.project.description`                 | Description of a newly created project                                        | `Imported by the basic importer`             |
+| `de.explore.project.category`                    | Category of a newly created project                                           | `Training`                                   |
+| `de.explore.project.oem`                         | OEM of a newly created project                                                | `Alphafrog`                                  |
+| `de.explore.plm.url`                             | URL of the PLM REST API                                                       |                                              |
+| `de.explore.plm.token`                           | API token for PLM                                                             |                                              |
+| `de.explore.fileservice.url`                     | URL of the file service                                                       |                                              |
+| `de.explore.fileservice.token`                   | API token for the file service                                                |                                              |
+| `de.explore.fileservice.bucket`                  | Bucket the CAD files are uploaded to                                          | `import`                                     |
+| `de.explore.kafka.broker`                        | Kafka bootstrap servers                                                       |                                              |
+| `de.explore.kafka.topic`                         | Kafka topic the Avro tree is sent to                                          | `de.exentra.explore.importer.zip-import-out` |
+| `de.explore.avro.url`                            | URL of the Apicurio schema registry                                           |                                              |
+| `de.explore.avro.bucket`                         | Bucket the Avro tree is stored in                                             | `avro-bucket`                                |
+| `quarkus.oidc.auth-server-url`                   | OIDC server that issues the tokens for calling the importer (production only) |                                              |
+| `quarkus.oidc.client-id`                         | OIDC client id (production only)                                              |                                              |
+| `quarkus.rest-client.mr-rest.url`                | URL of the Relate REST API, e.g. `https://<host>/api/microrelate`             |                                              |
+| `quarkus.smallrye-graphql-client.mr-graphql.url` | URL of the Relate GraphQL API, e.g. `https://<host>/api/microrelate/graphql`  |                                              |
+| `quarkus.oidc-client.relate.auth-server-url`     | OIDC server that issues the token for calling Relate                          |                                              |
+| `quarkus.oidc-client.relate.client-id`           | Client id of the importer                                                     |                                              |
+| `quarkus.oidc-client.relate.credentials.secret`  | Client secret of the importer                                                 |                                              |
