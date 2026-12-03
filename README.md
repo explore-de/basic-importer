@@ -19,6 +19,14 @@ The service uses a CSV file as input. This is just an example, but you can
 easily adapt it to your own use case, e.g. by using a database or a third party
 REST API.
 
+> [!TIP]
+> You do not always need your own importer. The **Digital Thread Composer** of
+> your explore instance imports common formats without code, e.g. a bill of
+> materials from an Excel workbook into PLM (`importer-operation`) or
+> requirements from a Sphinx-Needs `needs.json` into Relate
+> (`needs-importer-operation`). Write your own importer when your source system
+> or data format is not supported there.
+
 ### Target Audience
 
 This documentation is intended for developers, software engineers, and technical
