@@ -1,0 +1,9 @@
+ID,Title,Description
+REQ-001,Höchstgeschwindigkeit,Der Zug muss eine Höchstgeschwindigkeit von 160 km/h erreichen.
+REQ-002,Bremsweg,Aus 160 km/h muss der Zug innerhalb von 1000 m zum Stillstand kommen.
+REQ-003,Fahrgastkapazität,Jeder Personenwagen bietet mindestens 80 Sitzplätze.
+REQ-004,Barrierefreiheit,Mindestens ein Wagen hat einen stufenlosen Einstieg und einen Rollstuhlplatz.
+REQ-005,Klimatisierung,Die Innentemperatur bleibt bei Außentemperaturen von -20 °C bis 40 °C zwischen 20 °C und 24 °C.
+REQ-006,Brandschutz,Alle Innenraummaterialien erfüllen EN 45545-2 Gefährdungsstufe HL2.
+REQ-007,Kupplung,Lokomotive und Wagen sind mit einer Schraubenkupplung nach UIC 520 verbunden.
+REQ-008,Wartungsintervall,Der Motorblock erreicht ein Wartungsintervall von mindestens 50000 km.
