@@ -25,4 +25,5 @@ COPY --chown=1001:root --chmod=0755 target/*-runner /work/application
 EXPOSE 8080
 USER 1001
 
-ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0"]
+# Avro 1.12 only (de)serializes trusted classes, see pom.xml
+ENTRYPOINT ["./application", "-Dquarkus.http.host=0.0.0.0", "-Dorg.apache.avro.SERIALIZABLE_PACKAGES=de.explore.ads.avro.generated", "-Dorg.apache.avro.SERIALIZABLE_CLASSES=java.util.Locale"]

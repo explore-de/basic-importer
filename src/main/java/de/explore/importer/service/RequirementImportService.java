@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.ws.rs.ProcessingException;
@@ -23,6 +24,7 @@ import de.explore.microrelate.client.repository.DomainEdgeRepository;
 import de.explore.microrelate.client.repository.RequirementRepository;
 import de.explore.microrelate.client.repository.RequirementStructureRepository;
 import de.explore.microrelate.model.DomainEdgeInput;
+import de.explore.microrelate.model.GetQueryParameters;
 import de.explore.microrelate.pojo.DigitalTwin;
 import de.explore.microrelate.pojo.DomainEdgePojo;
 import de.explore.microrelate.pojo.DomainVertexPojo;
@@ -122,7 +124,11 @@ public class RequirementImportService
 
 	private Long findDigitalTwin(String name, String token)
 	{
-		return digitalTwinRepository.getAll(token).stream()
+		// filter on the server: getAll() without a filter loads every twin of the
+		// instance with all its edges
+		GetQueryParameters byName = new GetQueryParameters();
+		byName.name = Optional.of(name);
+		return digitalTwinRepository.getAll(byName, token).stream()
 			.filter(twin -> name.equals(twin.getName()))
 			.map(DigitalTwin::getId)
 			.findFirst()

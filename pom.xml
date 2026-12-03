@@ -22,6 +22,9 @@
         <apache.csv.version>1.14.1</apache.csv.version>
         <importer-client.version>1.2.8</importer-client.version>
         <microrelate-client.version>1.2.11</microrelate-client.version>
+        <!-- Avro 1.12 only (de)serializes trusted classes; the Avro tree of the importer-client needs these. -->
+        <avro.serializable.packages>de.explore.ads.avro.generated</avro.serializable.packages>
+        <avro.serializable.classes>java.util.Locale</avro.serializable.classes>
     </properties>
 
     <dependencyManagement>
@@ -154,6 +157,13 @@
                 <artifactId>quarkus-maven-plugin</artifactId>
                 <version>${quarkus.platform.version}</version>
                 <extensions>true</extensions>
+                <configuration>
+                    <!-- quarkus:dev forks its own JVM and does not read the surefire settings -->
+                    <systemProperties>
+                        <org.apache.avro.SERIALIZABLE_PACKAGES>${avro.serializable.packages}</org.apache.avro.SERIALIZABLE_PACKAGES>
+                        <org.apache.avro.SERIALIZABLE_CLASSES>${avro.serializable.classes}</org.apache.avro.SERIALIZABLE_CLASSES>
+                    </systemProperties>
+                </configuration>
                 <executions>
                     <execution>
                         <goals>
@@ -181,6 +191,8 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                         <!--suppress UnresolvedMavenProperty -->
                         <maven.home>${maven.home}</maven.home>
+                        <org.apache.avro.SERIALIZABLE_PACKAGES>${avro.serializable.packages}</org.apache.avro.SERIALIZABLE_PACKAGES>
+                        <org.apache.avro.SERIALIZABLE_CLASSES>${avro.serializable.classes}</org.apache.avro.SERIALIZABLE_CLASSES>
                     </systemPropertyVariables>
                     <argLine>@{argLine}</argLine>
                 </configuration>
@@ -203,6 +215,8 @@
                         <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>
                         <!--suppress UnresolvedMavenProperty -->
                         <maven.home>${maven.home}</maven.home>
+                        <org.apache.avro.SERIALIZABLE_PACKAGES>${avro.serializable.packages}</org.apache.avro.SERIALIZABLE_PACKAGES>
+                        <org.apache.avro.SERIALIZABLE_CLASSES>${avro.serializable.classes}</org.apache.avro.SERIALIZABLE_CLASSES>
                     </systemPropertyVariables>
                     <argLine>@{argLine}</argLine>
                 </configuration>
