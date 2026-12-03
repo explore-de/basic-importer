@@ -354,6 +354,11 @@ the service answers with `409 Conflict`; wait a moment and try again.
 All values can be set as environment variables, e.g. `de.explore.plm.url` as
 `DE_EXPLORE_PLM_URL`.
 
+> [!IMPORTANT]
+> Kafka topic and buckets are different for every explore instance (e.g.
+> `de.explore.<tenant>.<instance>.import.zip.out`). Ask your explore operator
+> for the values of your instance; the defaults below only work locally.
+
 | Property                                         | Description                                                                   | Default                                      |
 |--------------------------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
 | `de.explore.project.description`                 | Description of a newly created project                                        | `Imported by the basic importer`             |
@@ -374,4 +379,5 @@ All values can be set as environment variables, e.g. `de.explore.plm.url` as
 | `quarkus.smallrye-graphql-client.mr-graphql.url` | URL of the Relate GraphQL API, e.g. `https://<host>/api/microrelate/graphql`  |                                              |
 | `quarkus.oidc-client.relate.auth-server-url`     | OIDC server that issues the token for calling Relate                          |                                              |
 | `quarkus.oidc-client.relate.client-id`           | Client id of the importer                                                     |                                              |
+| `quarkus.oidc-client.relate.scopes`              | Scope of the token; with Microsoft Entra ID `<client-id>/.default`            |                                              |
 | `quarkus.oidc-client.relate.credentials.secret`  | Client secret of the importer                                                 |                                              |
