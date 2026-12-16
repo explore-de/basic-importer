@@ -9,7 +9,8 @@
 This documentation outlines how to implement a **basic importer service** using
 **Java** and **Quarkus** following the
 [Ambassador pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/ambassador). It demonstrates how to integrate the provided `importer-client` library
-to seamlessly import data into the explore platform, and how to add related
+to import a bill of materials into **DSX**, the product data backbone of
+explore, as a *digital thread*, and how to add related
 data such as requirements to Relate with the `microrelate` client.
 
 We recommend **forking** this repository and customizing it to fit your specific
@@ -22,7 +23,8 @@ REST API.
 > [!TIP]
 > You do not always need your own importer. The **Digital Thread Composer** of
 > your explore instance imports common formats without code, e.g. a bill of
-> materials from an Excel workbook into PLM (`importer-operation`) or
+> materials from an Excel workbook into DSX (`importer-operation` with
+> destination DSX) or
 > requirements from a Sphinx-Needs `needs.json` into Relate
 > (`needs-importer-operation`). Write your own importer when your source system
 > or data format is not supported there.
@@ -57,39 +59,38 @@ The service receives data from an external source system. This data includes:
 The service processes the incoming data by:
 
 - Extracting and parsing the CSV file.
-- Transforming the CSV data into a hierarchical tree structure, adhering to
-  the explore Product Data Model.
+- Transforming the CSV data into a digital thread: a tree of nodes and parts
+  as DSX expects it.
 - Preparing the 3D CAD files for storage.
-
-### Data Distribution via Kafka
-
-Once the hierarchical tree is constructed, the service **publishes the tree data
-to a Kafka topic**. This asynchronous communication channel allows downstream
-services of explore to consume the data more efficiently.
-
-You don't need to manage the Kafka connection manually in your code.  
-The **explore SDK** handles all necessary Kafka integration, so you can focus
-entirely on building and structuring the data. See
-[ImporterResource.java](src/main/java/de/explore/importer/rest/ImporterResource.java)
-for an example. The `de.explore.importer.service.ImportService` does the heavy
-lifting.
-
-```Java
-// import de.explore.importer.service.ImportService
-importService.sendAvroTreeToPlm(tree, project);
-```
 
 ### Storing 3D CAD Files in Object Storage
 
-The accompanying 3D CAD files are uploaded to an S3 compatible object storage
-service. This allows downstream services to access the files directly without
-having to download them from the importer service. The SDK takes care, that the
-Document objects are created properly according to the explore Product Data
-Model.
+The accompanying 3D CAD files are uploaded to the S3 compatible file service
+first, under `<bucket>/<thread key>/<file name>`. The parts of the thread point
+to them with this path (`fileUrn`), so the 3D viewer can load them directly
+without going through the importer.
 
 ```Java
 // import de.explore.importer.service.ImportService
-importService.uploadToFileService(content, fileName, projectName);
+importService.uploadToFileService(content, fileName, threadKey);
+```
+
+### Data Distribution via Kafka
+
+Then the service hands the tree to DSX the way every explore importer does,
+the Digital Thread Composer included: the tree is zipped into the file service,
+and a small `ZipImport` message on **DSX's Kafka topic** names the zip. DSX
+fetches the zip and imports it asynchronously; the thread shows up a few
+seconds later.
+
+The **explore SDK** (`importer-client`) does the upload and the Kafka message,
+so you can focus entirely on building the tree. See
+[ImporterResource.java](src/main/java/de/explore/importer/rest/ImporterResource.java)
+for the flow and `de.explore.importer.service.ImportService` for the details.
+
+```Java
+// import de.explore.importer.service.ImportService
+importService.sendAvroTreeToDsx(tree, threadKey, user);
 ```
 
 ## Setup and Prerequisites
@@ -197,16 +198,42 @@ This file is useful for testing and validating the import process.
 
 #### Data Transformation
 
-The raw CSV data must be transformed into a format that aligns with the explore
-Product Data Model. The client SDK
-offers ready-to-use Java classes for this purpose. They all end with
-`SyncObjectBuilder` and offer a fluent API.
+The raw CSV rows must be transformed into the DSX model. DSX has no fixed
+attribute schema: a thread holds **nodes** with any string attributes, and a
+node may use a **part**. The importer builds this tree in
+[DsxTreeBuilder.java](src/main/java/de/explore/importer/dsx/DsxTreeBuilder.java):
+
+```
+Digital thread "train"           displayName = projectName
+└─ Node "Zug Gesamt"             quantity
+   ├─ Part TR-001                description, material, supplier, unitCost, filename, fileUrn
+   └─ Node "Lokomotive"
+      ├─ Part LO-001
+      └─ Node "Motorblock"
+         └─ Part LO-001-01
+```
+
+- **Thread.** One thread per independent import. Its key is derived from the
+  project name (`Zug 2030` → `zug-2030`, see `DsxThreadKey`); a missing thread
+  is created, an existing one is replaced by the new import. Names that only
+  differ in case or punctuation share a thread; a name without any letter or
+  digit is rejected.
+- **Nodes.** One node per CSV row, named after the component. DSX identifies a
+  node by its name below its parent: importing the file again keeps the nodes
+  and their history, a renamed node counts as a new one. Siblings therefore need
+  distinct names; the importer numbers duplicates (`Tür`, `Tür #2`).
+- **Parts.** A part is identified by its number (and version, which the CSV does
+  not have) and is shared by every thread that uses it. Put on the part what
+  belongs to the component everywhere (description, supplier, the CAD file), and
+  on the node what belongs to its use in this tree (quantity). Within one import
+  the same part number must always carry the same attributes.
 
 ### Using the Java SDK
 
-For the import of data into the explore platform, the `importer-client`
-library is used. This library simplifies the process by providing APIs to transform, validate, and transmit the
-hierarchical data tree to the PLM system.
+For the transport into explore, the `importer-client` library is used. It
+uploads files to the file service and sends the Kafka message, and it brings
+the Avro classes (`AvroSyncObject`, `AvroTree`, `ZipImport`) the tree is made
+of.
 
 > [!NOTE]
 > To get access to our Java SDK, you need to configure our **Maven repository**.
@@ -238,39 +265,27 @@ The service extracts the ZIP file and parses the CSV file first. If the ZIP
 file contains no CSV file or the CSV file is invalid, the request is rejected
 before anything is sent to explore.
 
-##### 2. Project Verification and Creation
+##### 2. Uploading CAD Files
 
-The service checks if a project (the digital twin) with the provided name
-already exists. If it does, that project is used for the current import.
-Otherwise, a new project is created. Description, category and OEM of a new
-project come from the configuration (see [Configuration](#configuration)).
+The CAD files go to the file service before the tree is sent, so the thread
+never points to a file that is not there yet.
 
-##### 3. Building the Hierarchical Tree and Importing Data
+##### 3. Building the Thread and Sending it to DSX
 
-Using the Java SDK, the service transforms the parsed CSV data into a
-hierarchical tree that represents the train's assembly. The tree contains one
-variant rule (configuration) named after the digital twin, and below it one
-node and one part per CSV row. The tree is serialized into the
-[Apache Avro](https://avro.apache.org/) format and sent to explore.
-
-Apache Avro is a data serialization system that offers a compact, fast, and
-binary data format ideal for storing and exchanging large volumes of structured
-data.
+The parsed BOM becomes the tree shown above. It is serialized into the
+[Apache Avro](https://avro.apache.org/) format, zipped into the file service,
+and announced to DSX on Kafka. The `ZipImport` message carries the thread key
+and the `sub` of the user who called the importer; DSX makes that user the
+owner of a thread the import creates.
 
 > [!IMPORTANT]
-> The serialization and the sending of the Avro data to Kafka is handled by the
-> explore SDK. Yet it is important to understand the underlying concepts and how
-> they are used in the service.
-
-##### 4. Uploading CAD Files
-
-After processing the BOM data, the service uploads the accompanying 3D CAD files
-to the file service. This step ensures that all digital assets are properly
-stored and linked to the corresponding components in the PLM system.
+> DSX imports asynchronously. The importer's answer means the tree was handed
+> over, not that DSX accepted it. A tree DSX rejects (e.g. duplicate sibling
+> names) ends up on the dead letter topic of DSX and is logged there.
 
 ## Running an Import
 
-Send the ZIP file together with the name of the digital twin:
+Send the ZIP file together with the name of the thread:
 
 ```shell
 curl -F projectName=train -F zip=@src/test/resources/archive.zip \
@@ -282,11 +297,14 @@ The service answers with a summary of the import:
 ```json
 {
   "projectName": "train",
-  "projectId": 4711,
-  "bomItemCount": 489,
+  "threadKey": "train",
+  "bomItemCount": 490,
   "uploadedFiles": ["CAD_LO-001.cad", "..."]
 }
 ```
+
+A few seconds later the thread is in DSX, e.g. in the Digital Twin Modeller or
+via `GET /api/dsx/digital-threads/train/nodes`.
 
 If something goes wrong, the answer contains the reason:
 
@@ -297,13 +315,18 @@ If something goes wrong, the answer contains the reason:
 }
 ```
 
+`400` means the input is broken; fix it and send it again. `502` means the file
+service or Kafka could not be reached. Simply retry: the CAD files are uploaded
+to the same place again and overwritten, and DSX only imports a tree once it
+was sent.
+
 ## Importing Requirements into Relate
 
-The BOM import puts the train into PLM. PLM then exports the digital twin, its
-configuration and its parts to **Relate**, the explore graph that connects data
-from different sources. The second endpoint adds requirements to that graph and
-hangs them under the twin's configuration, the same way the Digital Thread
-Composer does:
+**Relate** is the explore graph that connects data from different sources.
+DSX exports its digital twins and their variant rules to Relate, as
+`DigitalTwin` and `Configuration`. The second endpoint adds requirements to that
+graph and hangs them under the twin's configuration, the same way the Digital
+Thread Composer does:
 
 ```
 DigitalTwin "train"
@@ -337,7 +360,9 @@ Each requirement keeps the ID from the CSV file in the attribute `identifier`.
 Importing the same file again therefore updates changed requirements instead of
 creating duplicates.
 
-Run the BOM import first, then send the requirements CSV
+A BOM import creates a thread, not a twin. Create the twin first in the
+**Digital Twin Modeller**: hang the imported thread into it and add a variant
+rule with the same name as the twin. Then send the requirements CSV
 (`ID,Title,Description`, example in `src/test/resources/train-requirements.csv`):
 
 ```shell
@@ -354,33 +379,28 @@ curl -F projectName=train -F csv=@src/test/resources/train-requirements.csv \
 }
 ```
 
-PLM exports the twin to Relate asynchronously. If the twin is not there yet,
-the service answers with `409 Conflict`; wait a moment and try again.
+DSX exports the twin to Relate asynchronously. If the twin or its configuration
+is not there yet, the service answers with `409 Conflict`; wait a moment and
+try again.
 
 ## Configuration
 
-All values can be set as environment variables, e.g. `de.explore.plm.url` as
-`DE_EXPLORE_PLM_URL`.
+All values can be set as environment variables, e.g. `de.explore.dsx.topic` as
+`DE_EXPLORE_DSX_TOPIC`.
 
 > [!IMPORTANT]
-> Kafka topic and buckets are different for every explore instance (e.g.
-> `de.explore.<tenant>.<instance>.import.zip.out`). Ask your explore operator
-> for the values of your instance; the defaults below only work locally.
+> Kafka topic and buckets can differ between explore instances. Ask your
+> explore operator for the values of your instance.
 
 | Property                                         | Description                                                                   | Default                                      |
 |--------------------------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
-| `de.explore.project.description`                 | Description of a newly created project                                        | `Imported by the basic importer`             |
-| `de.explore.project.category`                    | Category of a newly created project                                           | `Training`                                   |
-| `de.explore.project.oem`                         | OEM of a newly created project                                                | `Alphafrog`                                  |
-| `de.explore.plm.url`                             | URL of the PLM REST API                                                       |                                              |
-| `de.explore.plm.token`                           | API token for PLM                                                             |                                              |
+| `de.explore.dsx.topic`                           | Kafka topic DSX reads thread imports from                                     | `de.explore.dsx.thread-import`               |
 | `de.explore.fileservice.url`                     | URL of the file service                                                       |                                              |
 | `de.explore.fileservice.token`                   | API token for the file service                                                |                                              |
 | `de.explore.fileservice.bucket`                  | Bucket the CAD files are uploaded to                                          | `import`                                     |
 | `de.explore.kafka.broker`                        | Kafka bootstrap servers                                                       |                                              |
-| `de.explore.kafka.topic`                         | Kafka topic the Avro tree is sent to                                          | `de.exentra.explore.importer.zip-import-out` |
 | `de.explore.avro.url`                            | URL of the Apicurio schema registry                                           |                                              |
-| `de.explore.avro.bucket`                         | Bucket the Avro tree is stored in                                             | `avro-bucket`                                |
+| `de.explore.avro.bucket`                         | Bucket the zipped tree is stored in until DSX picks it up                     | `avro-bucket`                                |
 | `quarkus.oidc.auth-server-url`                   | OIDC server that issues the tokens for calling the importer (production only) |                                              |
 | `quarkus.oidc.client-id`                         | OIDC client id (production only)                                              |                                              |
 | `quarkus.rest-client.mr-rest.url`                | URL of the Relate REST API, e.g. `https://<host>/api/microrelate`             |                                              |

@@ -11,14 +11,15 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.SecurityContext;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import de.exentra.explore.plm.avro.ProjectSyncObjectBuilder;
-
 import de.explore.ads.avro.generated.AvroTreeWrapper;
+import de.explore.importer.dsx.DsxThreadKey;
 import de.explore.importer.dto.ImportResult;
 import de.explore.importer.dto.RequirementImportMultipartDTO;
 import de.explore.importer.dto.RequirementImportResult;
@@ -49,18 +50,19 @@ public class ImporterResource
 
 	/**
 	 * Imports a ZIP with one BOM CSV and any number of {@code .cad} files into
-	 * the digital twin {@code projectName}.
+	 * the DSX digital thread named after {@code projectName}.
 	 */
 	@POST
 	@Path("/start")
 	@Consumes(MediaType.MULTIPART_FORM_DATA)
 	@Produces(MediaType.APPLICATION_JSON)
-	public ImportResult startImport(StartImportMultipartDTO request)
+	public ImportResult startImport(StartImportMultipartDTO request, @Context SecurityContext security)
 	{
 		String projectName = requireProjectName(request.getProjectName());
-		LOG.info("Starting import into {}", projectName);
+		String threadKey = threadKey(projectName);
+		LOG.info("Starting import of {} into thread {}", projectName, threadKey);
 
-		// 1. read the input first, so a broken upload never touches PLM
+		// 1. read the input first, so a broken upload never reaches DSX
 		Map<String, byte[]> files = zipService.extractZipFileFromInputStream(request.getZipFile());
 		String csvName = files.keySet().stream()
 			.filter(name -> name.toLowerCase().endsWith(".csv"))
@@ -70,29 +72,27 @@ public class ImporterResource
 		int bomItemCount = bom.stream().mapToInt(BomNode::size).sum();
 		LOG.info("Read {} BOM items from {}", bomItemCount, csvName);
 
-		// 2. find or create the twin (PLM project)
-		ProjectSyncObjectBuilder project = importService.getOrCreateProject(projectName);
-		LOG.info("Using project {} with id {}", project.getName(), project.getProjectUniqueId());
-
-		// 3. send the BOM to PLM as an Avro tree
-		AvroTreeWrapper tree = importService.createAvroTreeWrapper(bom, project);
-		importService.sendAvroTreeToPlm(tree, project);
-
-		// 4. upload the CAD files to the file service
+		// 2. upload the CAD files first, so the thread never points to a
+		// missing file
 		List<String> cadFiles = files.keySet().stream()
 			.filter(name -> name.trim().toLowerCase().endsWith(".cad"))
 			.sorted()
 			.toList();
-		cadFiles.forEach(name -> importService.uploadToFileService(files.get(name), name, project.getName()));
-		LOG.info("Import into {} finished, uploaded {} CAD files", projectName, cadFiles.size());
+		cadFiles.forEach(name -> importService.uploadToFileService(files.get(name), name, threadKey));
 
-		return new ImportResult(project.getName(), project.getProjectUniqueId(), bomItemCount, cadFiles);
+		// 3. send the BOM to DSX as a digital thread
+		AvroTreeWrapper tree = importService.createAvroTreeWrapper(bom, threadKey, projectName);
+		importService.sendAvroTreeToDsx(tree, threadKey, user(security));
+		LOG.info("Sent {} to DSX as thread {}, uploaded {} CAD files", projectName, threadKey, cadFiles.size());
+
+		return new ImportResult(projectName, threadKey, bomItemCount, cadFiles);
 	}
 
 	/**
 	 * Imports a requirements CSV into Relate and hangs the requirements under
-	 * the configuration of the digital twin {@code projectName}. Run the BOM
-	 * import first: twin and configuration are created by PLM.
+	 * the configuration of the digital twin {@code projectName}. Twin and
+	 * configuration (a variant rule of the same name) are created in the
+	 * Digital Twin Modeller.
 	 */
 	@POST
 	@Path("/requirements")
@@ -113,6 +113,27 @@ public class ImporterResource
 			throw new BadRequestException("projectName is missing");
 		}
 		return projectName.trim();
+	}
+
+	private static String threadKey(String projectName)
+	{
+		try
+		{
+			return DsxThreadKey.of(projectName);
+		}
+		catch (IllegalArgumentException e)
+		{
+			throw new BadRequestException(e.getMessage(), e);
+		}
+	}
+
+	/**
+	 * The {@code sub} of the caller (see {@code quarkus.oidc.token.principal-claim});
+	 * none without login, e.g. in dev mode.
+	 */
+	private static String user(SecurityContext security)
+	{
+		return security.getUserPrincipal() == null ? null : security.getUserPrincipal().getName();
 	}
 
 	private static byte[] readAll(InputStream file)
