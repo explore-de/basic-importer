@@ -2,18 +2,14 @@ package de.explore.importer.config;
 
 import io.smallrye.config.ConfigMapping;
 
-import de.exentra.explore.plm.avro.OemType;
-
 /**
  * All settings of the importer. Each value can be overridden by an environment
- * variable, e.g. {@code de.explore.plm.url} by {@code DE_EXPLORE_PLM_URL}.
+ * variable, e.g. {@code de.explore.dsx.topic} by {@code DE_EXPLORE_DSX_TOPIC}.
  */
 @ConfigMapping(prefix = "de.explore")
 public interface ImporterConfig
 {
-	Project project();
-
-	Plm plm();
+	Dsx dsx();
 
 	FileService fileservice();
 
@@ -21,21 +17,10 @@ public interface ImporterConfig
 
 	Avro avro();
 
-	/** Metadata of the PLM project (the digital twin) an import creates. */
-	interface Project
+	interface Dsx
 	{
-		String description();
-
-		String category();
-
-		OemType oem();
-	}
-
-	interface Plm
-	{
-		String url();
-
-		String token();
+		/** Kafka topic DSX reads thread imports from. */
+		String topic();
 	}
 
 	interface FileService
@@ -51,8 +36,6 @@ public interface ImporterConfig
 	interface Kafka
 	{
 		String broker();
-
-		String topic();
 	}
 
 	interface Avro
@@ -60,7 +43,7 @@ public interface ImporterConfig
 		/** URL of the Apicurio schema registry. */
 		String url();
 
-		/** Bucket the Avro tree is stored in before PLM picks it up. */
+		/** Bucket the zipped tree is stored in until DSX picks it up. */
 		String bucket();
 	}
 }

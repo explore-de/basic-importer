@@ -1,59 +1,43 @@
 package de.explore.importer.service;
 
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.emptyIterable;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.not;
-import static org.hamcrest.Matchers.notNullValue;
-import static org.junit.jupiter.api.Assertions.fail;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.List;
-
-import jakarta.inject.Inject;
-
-import io.quarkus.test.junit.QuarkusTest;
 
 import org.junit.jupiter.api.Test;
 
-import de.exentra.explore.plm.avro.OemConfiguration;
-import de.exentra.explore.plm.avro.OemType;
-import de.exentra.explore.plm.avro.ProjectSyncObjectBuilder;
+import de.explore.ads.avro.generated.ZipImport;
 
-import de.explore.ads.avro.generated.AvroTreeWrapper;
-import de.explore.importer.model.BomNode;
-
-@QuarkusTest
 class ImportServiceTest
 {
-	@Inject
-	ImportService importService;
+	@Test
+	void shouldAddressTheThreadAndTheZip()
+	{
+		// given
+		String threadKey = "train";
+		String file = "avro-bucket/train-1734350000000.zip";
 
-	@Inject
-	CsvService csvService;
+		// when
+		ZipImport message = ImportService.zipImport(threadKey, file, "user-sub");
+
+		// then
+		assertThat(message.getProjectUid(), is("train"));
+		assertThat(message.getFilename(), is("avro-bucket/train-1734350000000.zip"));
+		assertThat(message.getLrtId(), is(""));
+		assertThat(message.getUserIdentifiers(), contains("user-sub"));
+	}
 
 	@Test
-	void shouldTraverseAllBomNodes()
+	void shouldSendNoUserWithoutLogin()
 	{
-		try (InputStream inputStream = getClass().getClassLoader().getResourceAsStream("train-bom.csv"))
-		{
-			byte[] csvBytes = inputStream.readAllBytes();
-			List<BomNode> bomNodes = csvService.parseCSV(csvBytes);
+		// given
+		String user = null;
 
-			assertThat(bomNodes, is(not(emptyIterable())));
-			assertThat(bomNodes.size(), is(1));
+		// when
+		ZipImport message = ImportService.zipImport("train", "avro-bucket/train.zip", user);
 
-			OemConfiguration.getInstance().setOemType(OemType.Alphafrog);
-			ProjectSyncObjectBuilder projectSyncObjectBuilder = new ProjectSyncObjectBuilder("testProject");
-			projectSyncObjectBuilder.setProjectUniqueId(666L);
-
-			AvroTreeWrapper testTreeWrapper = importService.createAvroTreeWrapper(bomNodes, projectSyncObjectBuilder);
-			assertThat(testTreeWrapper, is(notNullValue()));
-		}
-		catch (IOException e)
-		{
-			fail(e);
-		}
+		// then
+		assertThat(message.getUserIdentifiers(), is(empty()));
 	}
 }

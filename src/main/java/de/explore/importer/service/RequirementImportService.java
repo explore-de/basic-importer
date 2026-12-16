@@ -42,7 +42,8 @@ import de.explore.microrelate.type.StandardVertexType;
  * DigitalTwin ─hasConfiguration→ Configuration ←belongsTo─ RequirementStructure ─hasChild→ Requirement
  * </pre>
  *
- * Twin and configuration are created by PLM after a BOM import; this service
+ * Twin and configuration are created in the Digital Twin Modeller: a twin and
+ * a variant rule with the same name, which DSX exports to Relate. This service
  * only adds the requirements. Importing the same file again updates the
  * requirements instead of creating duplicates.
  */
@@ -78,7 +79,7 @@ public class RequirementImportService
 		{
 			String token = tokenClient.getAuthorizationHeader();
 
-			// 1. find the twin and its configuration, both created by PLM
+			// 1. find the twin and its configuration, both exported by DSX
 			Long twinId = findDigitalTwin(projectName, token);
 			Long configurationId = findConfiguration(twinId, projectName, token);
 
@@ -133,7 +134,7 @@ public class RequirementImportService
 			.map(DigitalTwin::getId)
 			.findFirst()
 			.orElseThrow(() -> new WebApplicationException("Digital twin '" + name + "' does not exist in Relate yet. "
-				+ "Import the BOM first and wait until PLM has exported it to Relate.", Status.CONFLICT));
+				+ "Create it in the Digital Twin Modeller first, with a variant rule of the same name.", Status.CONFLICT));
 	}
 
 	private Long findConfiguration(Long twinId, String name, String token)

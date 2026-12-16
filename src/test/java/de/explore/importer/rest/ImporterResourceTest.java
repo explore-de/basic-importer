@@ -121,6 +121,40 @@ class ImporterResourceTest
 			.body("message", is("projectName is missing"));
 	}
 
+	@Test
+	void shouldRejectProjectNameWithoutLetterOrDigit() throws IOException
+	{
+		// given
+		byte[] zip = zip(Map.of("bom.csv", HEADER));
+
+		// when & then
+		given()
+			.multiPart("projectName", "???")
+			.multiPart("zip", "import.zip", zip, "application/zip")
+			.when()
+			.post("/import/start")
+			.then()
+			.statusCode(400)
+			.body("message", containsString("contains no letter or digit"));
+	}
+
+	@Test
+	void shouldAnswerBadGatewayWhenFileServiceIsDown() throws IOException
+	{
+		// given: no file service runs on the test port
+		byte[] zip = zip(Map.of("bom.csv", HEADER + "1,TR-001,Zug,Zug,1,Steel,Supplier,0,0,TR-001.cad\n", "TR-001.cad", "solid"));
+
+		// when & then
+		given()
+			.multiPart("projectName", "train")
+			.multiPart("zip", "import.zip", zip, "application/zip")
+			.when()
+			.post("/import/start")
+			.then()
+			.statusCode(502)
+			.body("message", containsString("TR-001.cad"));
+	}
+
 	private static byte[] zip(Map<String, String> files) throws IOException
 	{
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
