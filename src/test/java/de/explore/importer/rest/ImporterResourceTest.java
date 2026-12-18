@@ -155,7 +155,7 @@ class ImporterResourceTest
 			.body("message", containsString("TR-001.cad"));
 	}
 
-	private static byte[] zip(Map<String, String> files) throws IOException
+	static byte[] zip(Map<String, String> files) throws IOException
 	{
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ZipOutputStream zip = new ZipOutputStream(bytes))
