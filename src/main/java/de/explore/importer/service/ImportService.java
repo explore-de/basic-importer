@@ -2,6 +2,7 @@ package de.explore.importer.service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,6 +48,15 @@ public class ImportService
 		this.config = config;
 
 		ImporterClientBuilder builder = new ImporterClientBuilder();
+		if (config.offline().enabled())
+		{
+			// no explore instance: uploads go to a local directory, the Kafka
+			// message is only logged
+			LOG.warn("OFFLINE mode: nothing is sent to the file service or Kafka, files are written to {}", config.offline().directory());
+			importerClient = builder.offline(Path.of(config.offline().directory())).build();
+			avroProducer = AvroProducer.offline(config.dsx().topic());
+			return;
+		}
 		builder
 			.getFileSrvConfig()
 			.host(config.fileservice().url())

@@ -150,6 +150,19 @@ development mode:
 mvn quarkus:dev
 ```
 
+In dev mode the service runs **offline**: it needs no explore instance and
+no environment variables. Your code (reading the ZIP, building the tree,
+zipping it) runs for real, but nothing leaves your machine:
+
+- the CAD files and the zipped tree are written to `target/explore-offline/<bucket>/…`,
+  so you can open the zip and look at your tree
+- the Kafka message to DSX and the requests to Relate are only logged, as
+  lines starting with `OFFLINE, not …`
+
+To import into a real instance from dev mode, set
+`DE_EXPLORE_OFFLINE_ENABLED=false`, `QUARKUS_OIDC_CLIENT_RELATE_CLIENT_ENABLED=true`
+and the values from [Configuration](#configuration).
+
 ### Development Environment
 
 While the command-line tools are enough for building and running the service,
@@ -304,7 +317,8 @@ The service answers with a summary of the import:
 ```
 
 A few seconds later the thread is in DSX, e.g. in the Digital Twin Modeller or
-via `GET /api/dsx/digital-threads/train/nodes`.
+via `GET /api/dsx/digital-threads/train/nodes`. Offline, look at the log and at
+`target/explore-offline/avro-bucket/train-<timestamp>.zip` instead.
 
 If something goes wrong, the answer contains the reason:
 
@@ -394,6 +408,8 @@ All values can be set as environment variables, e.g. `de.explore.dsx.topic` as
 
 | Property                                         | Description                                                                   | Default                                      |
 |--------------------------------------------------|-------------------------------------------------------------------------------|----------------------------------------------|
+| `de.explore.offline.enabled`                     | Work without an explore instance (see [Environment Setup and Build](#environment-setup-and-build)) | `false`, in dev mode `true` |
+| `de.explore.offline.directory`                   | Where offline uploads are written                                             | `target/explore-offline`                     |
 | `de.explore.dsx.topic`                           | Kafka topic DSX reads thread imports from                                     | `de.explore.dsx.thread-import`               |
 | `de.explore.fileservice.url`                     | URL of the file service                                                       |                                              |
 | `de.explore.fileservice.token`                   | API token for the file service                                                |                                              |

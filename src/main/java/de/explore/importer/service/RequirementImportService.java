@@ -16,6 +16,7 @@ import io.quarkus.oidc.client.OidcClientException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import de.explore.importer.config.ImporterConfig;
 import de.explore.importer.dto.RequirementImportResult;
 import de.explore.importer.model.RequirementRow;
 import de.explore.importer.relate.RelateTokenClient;
@@ -62,10 +63,13 @@ public class RequirementImportService
 	private final RequirementRepository requirementRepository;
 	private final DomainEdgeRepository domainEdgeRepository;
 
+	private final boolean offline;
+
 	public RequirementImportService(RelateTokenClient tokenClient, DigitalTwinRepository digitalTwinRepository,
 		RequirementStructureRepository requirementStructureRepository, RequirementRepository requirementRepository,
-		DomainEdgeRepository domainEdgeRepository)
+		DomainEdgeRepository domainEdgeRepository, ImporterConfig config)
 	{
+		this.offline = config.offline().enabled();
 		this.tokenClient = tokenClient;
 		this.digitalTwinRepository = digitalTwinRepository;
 		this.requirementStructureRepository = requirementStructureRepository;
@@ -75,6 +79,12 @@ public class RequirementImportService
 
 	public RequirementImportResult importRequirements(String projectName, List<RequirementRow> rows)
 	{
+		if (offline)
+		{
+			// no explore instance: show what would go to Relate
+			rows.forEach(row -> LOG.info("OFFLINE, not sent to Relate: requirement {} '{}' under twin {}", row.id(), row.title(), projectName));
+			return new RequirementImportResult(projectName, 0, rows.size(), 0);
+		}
 		try
 		{
 			String token = tokenClient.getAuthorizationHeader();

@@ -1,6 +1,7 @@
 package de.explore.importer.config;
 
 import io.smallrye.config.ConfigMapping;
+import io.smallrye.config.WithDefault;
 
 /**
  * All settings of the importer. Each value can be overridden by an environment
@@ -16,6 +17,22 @@ public interface ImporterConfig
 	Kafka kafka();
 
 	Avro avro();
+
+	Offline offline();
+
+	/**
+	 * Working without an explore instance: uploads go to a local directory,
+	 * the Kafka message and the Relate calls are only logged. On in dev mode.
+	 */
+	interface Offline
+	{
+		@WithDefault("false")
+		boolean enabled();
+
+		/** Where the files that would have been uploaded are written. */
+		@WithDefault("target/explore-offline")
+		String directory();
+	}
 
 	interface Dsx
 	{
